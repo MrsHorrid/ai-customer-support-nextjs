@@ -1,0 +1,206 @@
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  users            User[]
+  conversations    Conversation[]
+  knowledgeBase    KnowledgeItem[]
+  settings         OrganizationSettings?
+  questionnaire    Questionnaire?
+  agentSoul        AgentSoul?
+  customerMemories CustomerMemory[]
+  agentMemories    AgentMemory[]
+  agentSkills      AgentSkill[]
+}
+
+model OrganizationSettings {
+  id               String   @id @default(uuid())
+  organizationId   String   @unique
+  apiKey           String   @unique
+  widgetEnabled    Boolean  @default(true)
+  widgetConfig     String?
+  aiConfig         String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model User {
+  id               String   @id @default(uuid())
+  email            String   @unique
+  password         String
+  firstName        String?
+  lastName         String?
+  role             String   @default("agent") // owner, admin, agent
+  organizationId   String
+  isActive         Boolean  @default(true)
+  preferences      String?
+  avatar           String?
+  lastLogin        DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  conversations    Conversation[] @relation("assignedTo")
+}
+
+model Conversation {
+  id               String   @id @default(uuid())
+  organizationId   String
+  customerEmail    String?
+  customerName     String?
+  status           String   @default("active") // active, resolved, on-hold, spam
+  subject          String?
+  priority         String   @default("normal") // normal, high, low
+  assignedToId     String?
+  aiHandled        Boolean  @default(false)
+  lastMessageAt    DateTime?
+  lastMessageBy    String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedTo       User?         @relation("assignedTo", fields: [assignedToId], references: [id])
+  messages         Message[]
+}
+
+model Message {
+  id               String   @id @default(uuid())
+  conversationId   String
+  content          String
+  sender           String // JSON string { type: 'user' | 'agent' | 'assistant', id?: string, name?: string }
+  role             String   @default("user") // user, assistant, agent
+  attachments      String? // JSON string array of file metadata
+  metadata         String? // JSON string for readAt, etc
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  conversation     Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+}
+
+model KnowledgeItem {
+  id               String   @id @default(uuid())
+  organizationId   String
+  title            String
+  content          String
+  type             String   @default("doc") // faq, doc
+  category         String?
+  isActive         Boolean  @default(true)
+  order            Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+model Questionnaire {
+  id                    String   @id @default(uuid())
+  organizationId        String   @unique
+  businessName          String?
+  industry              String?
+  description           String?
+  expectedCustomerVolume String?  // "0-100", "100-1k", "1k-10k", "10k+"
+  supportFeatures       String   @default("[]") // JSON array of selected features
+  agentTone             String?  // "professional", "friendly", "casual"
+  brandVoiceGuidelines  String?
+  integrationChannels   String   @default("[]") // JSON array of channels
+  languages             String   @default("[]") // JSON array of language codes
+  existingSystems       String?
+  generatedSystemPrompt String?
+  completed             Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  organization          Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// ──────────────────────────────────────────────
+// OpenClaw-inspired Agent Intelligence Layer
+// ──────────────────────────────────────────────
+
+// Agent Soul — persistent identity, personality & behavioral rules (like SOUL.md)
+model AgentSoul {
+  id               String   @id @default(uuid())
+  organizationId   String   @unique
+  name             String   @default("Support Agent") // The agent's display name
+  personality      String?  // Free-text personality description
+  behaviorRules    String   @default("[]") // JSON array of behavioral rules
+  toneExamples     String?  // Example responses showing desired tone
+  boundaries       String?  // Things the agent should never do
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+}
+
+// Customer Memory — per-customer persistent facts (like USER.md per customer)
+model CustomerMemory {
+  id               String   @id @default(uuid())
+  organizationId   String
+  customerId       String   // hashed email/phone/external ID
+  customerName     String?  // Learned name
+  facts            String   @default("[]") // JSON array of { fact, learnedAt, source }
+  preferences      String?  // JSON: language, communication style, etc.
+  sentiment        String?  // overall sentiment: positive, neutral, negative
+  totalInteractions Int     @default(0)
+  lastInteractionAt DateTime?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, customerId])
+  @@index([organizationId])
+}
+
+// Agent Memory — org-wide learnings & patterns (like MEMORY.md)
+model AgentMemory {
+  id               String   @id @default(uuid())
+  organizationId   String
+  type             String   // "insight", "pattern", "faq_learned", "escalation_rule"
+  content          String   // The memory itself
+  importance       Int      @default(5) // 1-10 scale
+  usageCount       Int      @default(0) // How many times this memory was useful
+  source           String?  // conversation ID or "system"
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, type])
+  @@index([organizationId, importance])
+}
+
+// Agent Skills — registered actions the agent can take (like skills/)
+model AgentSkill {
+  id               String   @id @default(uuid())
+  organizationId   String
+  name             String   // "book_appointment", "check_availability", etc.
+  description      String   // What this skill does
+  triggerKeywords  String   @default("[]") // JSON array of trigger words
+  actionType       String   // "api_call", "escalate", "template_response", "webhook"
+  actionConfig     String   @default("{}") // JSON config for the action
+  isActive         Boolean  @default(true)
+  usageCount       Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, name])
+  @@index([organizationId])
+}
